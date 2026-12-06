@@ -4,12 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0b0f1a" />
-  <meta name="description" content="スマホで遊べるネオンスタイルのテトリスWebアプリ。タッチ＆スワイプ操作・オフライン対応。" />
+  <meta name="description" content="スマホで遊べるネオンスタイルのテトリスWebアプリ。タッチ＆スワイプ操作・P2P通信対戦・オフライン対応。" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="TETRIS" />
   <meta property="og:title" content="NEON TETRIS" />
-  <meta property="og:description" content="スマホで遊べるネオンスタイルのテトリスWebアプリ" />
+  <meta property="og:description" content="スマホで遊べるネオンスタイルのテトリスWebアプリ（通信対戦対応）" />
   <meta property="og:type" content="website" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
@@ -24,60 +24,78 @@
       <div class="brand">TETRIS</div>
       <div class="stats-inline">
         <div class="stat-pill">
-          <span class="stat-label">SCORE</span>
+          <span class="stat-label" id="stat-score-label">SCORE</span>
           <span id="score" class="stat-value">0</span>
         </div>
         <div class="stat-pill">
-          <span class="stat-label">LV</span>
+          <span class="stat-label" id="stat-mid-label">LV</span>
           <span id="level" class="stat-value">1</span>
         </div>
         <div class="stat-pill">
-          <span class="stat-label">LINES</span>
+          <span class="stat-label" id="stat-right-label">LINES</span>
           <span id="lines" class="stat-value">0</span>
         </div>
       </div>
       <div class="top-actions">
-        <button id="btn-sound" class="icon-btn" aria-label="Sound Toggle" title="サウンド切替">🔊</button>
+        <button id="btn-vs-top" class="icon-btn vs-icon-btn" aria-label="通信対戦" title="通信対戦">⚔️</button>
+        <button id="btn-bgm" class="icon-btn" aria-label="BGM Toggle" title="BGM切替">🎵</button>
+        <button id="btn-sound" class="icon-btn" aria-label="Sound Toggle" title="効果音切替">🔊</button>
         <button id="btn-pause" class="icon-btn" aria-label="Pause" title="一時停止">⏸</button>
       </div>
     </header>
 
     <!-- Main Play Area -->
     <main class="play-area">
-      <!-- Left Side Panel: Hold & Best -->
+      <!-- Left Side Panel: Hold, Best (Solo) / Opponent Board (VS) -->
       <aside class="side-panel side-left">
         <div class="panel-box hold-box" id="hold-tap" title="タップでホールド">
           <div class="panel-title">HOLD</div>
           <canvas id="hold-canvas" width="72" height="72"></canvas>
         </div>
-        <div class="panel-box best-box">
+
+        <div class="panel-box best-box" id="best-box">
           <div class="panel-title">BEST</div>
           <div id="best-score" class="best-value">0</div>
+        </div>
+
+        <div class="panel-box opp-box hidden" id="opp-box">
+          <div class="panel-title opp-title">RIVAL</div>
+          <canvas id="opp-canvas" width="60" height="120"></canvas>
+          <div id="opp-record" class="opp-record">0 - 0</div>
         </div>
       </aside>
 
       <!-- Center Game Board -->
       <section class="board-wrapper" id="board-wrapper">
+        <!-- Incoming Garbage Gauge -->
+        <div id="garbage-meter" class="garbage-meter hidden" aria-label="おじゃまブロック予告">
+          <div id="garbage-fill" class="garbage-fill"></div>
+        </div>
+
         <canvas id="board-canvas"></canvas>
         <div id="floating-text" class="floating-text" aria-live="polite"></div>
+        <div id="countdown-text" class="countdown-text hidden" aria-live="assertive">3</div>
 
-        <!-- Overlay: Start / Pause / Game Over -->
+        <!-- Overlay: Start / Pause / Game Over / VS Result -->
         <div id="overlay" class="overlay">
           <div class="overlay-card">
             <h1 id="overlay-title" class="overlay-title">NEON TETRIS</h1>
             <p id="overlay-subtitle" class="overlay-subtitle">タップ＆スワイプ、または下のボタンで操作</p>
             <div id="overlay-score-box" class="overlay-score-box hidden">
               <div class="overlay-score-row">
-                <span>SCORE</span>
+                <span id="final-row1-label">SCORE</span>
                 <strong id="final-score">0</strong>
               </div>
               <div class="overlay-score-row">
-                <span>BEST</span>
+                <span id="final-row2-label">BEST</span>
                 <strong id="final-best">0</strong>
               </div>
             </div>
-            <button id="btn-start" class="primary-btn">START</button>
+            <button id="btn-start" class="primary-btn">SOLO START</button>
+            <button id="btn-vs-open" class="vs-btn">⚔️ 通信対戦（1vs1）</button>
+            <button id="btn-rematch" class="primary-btn hidden">もう一戦（リマッチ）</button>
             <button id="btn-restart" class="secondary-btn hidden">RESTART</button>
+            <button id="btn-leave-vs" class="secondary-btn hidden">ソロモードへ戻る</button>
             <div class="controls-hint">
               <span>スワイプ: 移動 / 下フリック: 落下 / タップ: 回転</span>
             </div>
@@ -125,6 +143,46 @@
     </footer>
   </div>
 
+  <!-- VS Lobby Modal -->
+  <div id="vs-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="vs-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="vs-modal-title">⚔️ 通信対戦（1vs1）</h2>
+        <button id="btn-vs-close" class="icon-btn" aria-label="閉じる">✕</button>
+      </div>
+
+      <!-- Menu View -->
+      <div id="vs-view-menu" class="vs-section">
+        <p class="vs-desc">ルームを作って友だちにURLやコードを送るだけで、リアルタイムでおじゃまブロック対戦ができます。</p>
+        <button id="btn-create-room" class="primary-btn">ルームを作成する</button>
+
+        <div class="vs-divider"><span>またはコードで参加</span></div>
+
+        <div class="join-row">
+          <input id="input-room-code" class="code-input" type="text" maxlength="6" placeholder="4文字コード" autocomplete="off" autocapitalize="characters" />
+          <button id="btn-join-room" class="vs-btn join-btn">参加</button>
+        </div>
+      </div>
+
+      <!-- Waiting / Host View -->
+      <div id="vs-view-wait" class="vs-section hidden">
+        <div class="code-display-label">ルームコード</div>
+        <div id="display-room-code" class="code-display">----</div>
+        <div class="share-actions">
+          <button id="btn-copy-link" class="secondary-btn">招待URLをコピー</button>
+          <button id="btn-share-link" class="primary-btn hidden">友だちに送る</button>
+        </div>
+        <p class="wait-hint">相手が参加すると自動でカウントダウンが始まります...</p>
+        <button id="btn-cancel-room" class="secondary-btn">キャンセル</button>
+      </div>
+
+      <p id="vs-status" class="vs-status"></p>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="bgm.js"></script>
+  <script src="multiplayer.js"></script>
   <script src="game.js"></script>
 </body>
 </html>

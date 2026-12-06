@@ -1,8 +1,10 @@
-const CACHE_NAME = 'neon-tetris-v1';
+const CACHE_NAME = 'neon-tetris-v4';
 const ASSETS = [
   './',
   './index.html',
   './style.css',
+  './bgm.js',
+  './multiplayer.js',
   './game.js',
   './manifest.json',
   './icons/icon.svg',

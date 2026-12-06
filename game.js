@@ -18,9 +18,9 @@
     Z: '#fb7185', // Red/Pink
     J: '#60a5fa', // Blue
     L: '#fb923c', // Orange
+    G: '#64748b', // Garbage Gray
   };
 
-  // Tetromino base matrices (4x4 or 3x3)
   const SHAPES = {
     I: [
       [0, 0, 0, 0],
@@ -59,7 +59,6 @@
     ],
   };
 
-  // SRS Wall Kick Data (JLSTZ)
   const KICKS_JLSTZ = {
     '0>1': [[0, 0], [-1, 0], [-1, -1], [0, 2], [-1, 2]],
     '1>0': [[0, 0], [1, 0], [1, 1], [0, -2], [1, -2]],
@@ -71,7 +70,6 @@
     '0>3': [[0, 0], [1, 0], [1, -1], [0, 2], [1, 2]],
   };
 
-  // SRS Wall Kick Data (I)
   const KICKS_I = {
     '0>1': [[0, 0], [-2, 0], [1, 0], [-2, 1], [1, -2]],
     '1>0': [[0, 0], [2, 0], [-1, 0], [2, -1], [-1, 2]],
@@ -95,29 +93,62 @@
   const nextCanvas = document.getElementById('next-canvas');
   const nextCtx = nextCanvas.getContext('2d');
 
+  const bestBox = document.getElementById('best-box');
+  const oppBox = document.getElementById('opp-box');
+  const oppCanvas = document.getElementById('opp-canvas');
+  const oppCtx = oppCanvas.getContext('2d');
+  const oppRecordEl = document.getElementById('opp-record');
+
+  const garbageMeter = document.getElementById('garbage-meter');
+  const garbageFill = document.getElementById('garbage-fill');
+
   const scoreEl = document.getElementById('score');
   const levelEl = document.getElementById('level');
   const linesEl = document.getElementById('lines');
   const bestEl = document.getElementById('best-score');
   const floatingTextEl = document.getElementById('floating-text');
+  const countdownTextEl = document.getElementById('countdown-text');
 
   const overlay = document.getElementById('overlay');
   const overlayTitle = document.getElementById('overlay-title');
   const overlaySubtitle = document.getElementById('overlay-subtitle');
   const overlayScoreBox = document.getElementById('overlay-score-box');
+  const finalRow1Label = document.getElementById('final-row1-label');
+  const finalRow2Label = document.getElementById('final-row2-label');
   const finalScoreEl = document.getElementById('final-score');
   const finalBestEl = document.getElementById('final-best');
+
   const btnStart = document.getElementById('btn-start');
+  const btnVsOpen = document.getElementById('btn-vs-open');
+  const btnVsTop = document.getElementById('btn-vs-top');
+  const btnRematch = document.getElementById('btn-rematch');
   const btnRestart = document.getElementById('btn-restart');
+  const btnLeaveVs = document.getElementById('btn-leave-vs');
   const btnPause = document.getElementById('btn-pause');
+  const btnBgm = document.getElementById('btn-bgm');
   const btnSound = document.getElementById('btn-sound');
 
-  // --- Web Audio Synthesizer (Zero External Assets) ---
+  // VS Lobby Modal Elements
+  const vsModal = document.getElementById('vs-modal');
+  const btnVsClose = document.getElementById('btn-vs-close');
+  const vsViewMenu = document.getElementById('vs-view-menu');
+  const vsViewWait = document.getElementById('vs-view-wait');
+  const btnCreateRoom = document.getElementById('btn-create-room');
+  const inputRoomCode = document.getElementById('input-room-code');
+  const btnJoinRoom = document.getElementById('btn-join-room');
+  const displayRoomCode = document.getElementById('display-room-code');
+  const btnCopyLink = document.getElementById('btn-copy-link');
+  const btnShareLink = document.getElementById('btn-share-link');
+  const btnCancelRoom = document.getElementById('btn-cancel-room');
+  const vsStatusEl = document.getElementById('vs-status');
+
+  // --- Web Audio Synthesizer & Retro BGM ---
   let audioCtx = null;
   let soundEnabled = true;
+  let bgmEnabled = true;
 
-  function ensureAudio() {
-    if (!soundEnabled) return null;
+  function ensureAudio(ignoreSfxMute = false) {
+    if (!ignoreSfxMute && !soundEnabled) return null;
     if (!audioCtx) {
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
       if (AudioContextClass) {
@@ -128,6 +159,20 @@
       audioCtx.resume().catch(() => {});
     }
     return audioCtx;
+  }
+
+  const bgm = window.RetroBGM ? new window.RetroBGM(() => ensureAudio(true)) : null;
+
+  function updateBgmTempo() {
+    if (!bgm) return;
+    let danger = false;
+    for (let r = HIDDEN_ROWS; r < HIDDEN_ROWS + 6; r++) {
+      if (board[r] && board[r].some((cell) => cell !== null)) {
+        danger = true;
+        break;
+      }
+    }
+    bgm.setTempoByLevel(level, danger);
   }
 
   function playTone(freq, duration, type = 'sine', volume = 0.08, endFreq = null) {
@@ -150,20 +195,54 @@
   }
 
   const sfx = {
-    move: () => playTone(260, 0.035, 'triangle', 0.05),
-    rotate: () => playTone(420, 0.05, 'sine', 0.07, 560),
-    softDrop: () => playTone(180, 0.025, 'triangle', 0.04),
-    hardDrop: () => playTone(160, 0.09, 'sawtooth', 0.08, 60),
-    hold: () => playTone(340, 0.06, 'sine', 0.06, 480),
-    clear: (count) => {
-      const notes = count >= 4 ? [523, 659, 784, 1046] : [440, 554, 659];
+    move: () => playTone(320, 0.032, 'square', 0.06, 280),
+    rotate: () => playTone(460, 0.055, 'square', 0.08, 680),
+    softDrop: () => playTone(210, 0.025, 'triangle', 0.07),
+    lock: () => playTone(150, 0.055, 'triangle', 0.11, 85),
+    hardDrop: () => {
+      playTone(190, 0.09, 'sawtooth', 0.12, 55);
+      playTone(95, 0.07, 'triangle', 0.13, 45);
+    },
+    hold: () => {
+      playTone(392, 0.05, 'square', 0.07, 523);
+      setTimeout(() => playTone(523, 0.06, 'square', 0.07, 659), 45);
+    },
+    attack: () => {
+      playTone(520, 0.08, 'square', 0.1, 780);
+      setTimeout(() => playTone(780, 0.12, 'square', 0.1, 1046), 70);
+    },
+    offset: () => {
+      playTone(660, 0.06, 'triangle', 0.11, 990);
+      setTimeout(() => playTone(990, 0.09, 'sine', 0.1, 1320), 50);
+    },
+    garbage: () => playTone(115, 0.18, 'sawtooth', 0.13, 48),
+    beep: (high = false) => playTone(high ? 880 : 440, high ? 0.24 : 0.11, 'square', 0.1),
+    levelUp: () => {
+      [523, 659, 784, 1046, 1318].forEach((n, i) => {
+        setTimeout(() => playTone(n, 0.11, 'square', 0.09), i * 55);
+      });
+    },
+    clear: (count, comboCount = 0) => {
+      const pitchMult = Math.pow(1.06, Math.min(8, Math.max(0, comboCount)));
+      const notes = count >= 4
+        ? [523, 659, 784, 1046, 1318, 1568]
+        : count === 3
+          ? [440, 554, 659, 880]
+          : count === 2
+            ? [440, 554, 659]
+            : [440, 659];
       notes.forEach((n, i) => {
-        setTimeout(() => playTone(n, 0.14, 'triangle', 0.1), i * 55);
+        setTimeout(() => playTone(n * pitchMult, 0.13, 'square', 0.095), i * 48);
+      });
+    },
+    win: () => {
+      [523, 659, 784, 1046, 784, 1046].forEach((n, i) => {
+        setTimeout(() => playTone(n, i === 5 ? 0.3 : 0.12, 'square', 0.11), i * 85);
       });
     },
     gameOver: () => {
-      [330, 293, 246, 196].forEach((n, i) => {
-        setTimeout(() => playTone(n, 0.18, 'sawtooth', 0.08), i * 110);
+      [330, 293, 246, 196, 146].forEach((n, i) => {
+        setTimeout(() => playTone(n, 0.18, 'sawtooth', 0.1), i * 115);
       });
     },
   };
@@ -177,6 +256,7 @@
   }
 
   // --- Game State ---
+  let mode = 'solo'; // 'solo' | 'vs'
   let board = [];
   let bag = [];
   let queue = [];
@@ -191,7 +271,18 @@
   let combo = -1;
   let backToBack = false;
 
-  let state = 'idle'; // 'idle' | 'playing' | 'paused' | 'gameover'
+  // VS Battle State
+  let pendingGarbage = 0;
+  let myWins = 0;
+  let oppWins = 0;
+  let oppGridStr = '.'.repeat(COLS * ROWS);
+  let localRematch = false;
+  let remoteRematch = false;
+  let lastSyncTime = 0;
+  let countdownTimers = [];
+  let currentInviteUrl = '';
+
+  let state = 'idle'; // 'idle' | 'countdown' | 'playing' | 'paused' | 'gameover'
   let cellSize = 24;
   let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
@@ -203,6 +294,96 @@
   let clearAnimTimer = 0;
   let particles = [];
   let floatTimeout = null;
+
+  // --- Multiplayer Client ---
+  const mp = new window.MultiplayerClient({
+    onStatus: (msg) => setVsStatus(msg, false),
+    onError: (msg) => {
+      setVsStatus(msg, true);
+      showVsMenuView();
+    },
+    onRoomReady: (code, inviteUrl) => {
+      currentInviteUrl = inviteUrl;
+      displayRoomCode.textContent = code;
+      vsViewMenu.classList.add('hidden');
+      vsViewWait.classList.remove('hidden');
+      if (navigator.share) {
+        btnShareLink.classList.remove('hidden');
+      }
+      setVsStatus('相手を待っています...', false);
+    },
+    onConnected: ({ isHost }) => {
+      closeVsModal();
+      enterVsMode();
+      if (isHost) {
+        mp.send({ type: 'start' });
+        startVsCountdown();
+      } else {
+        showOverlay('CONNECTED!', '対戦開始を待っています...', false, 'wait');
+      }
+    },
+    onMessage: (data) => handleMultiplayerMessage(data),
+    onDisconnect: (reason) => {
+      if (mode === 'vs') {
+        clearCountdownTimers();
+        bgm?.stop();
+        state = 'gameover';
+        showOverlay('DISCONNECTED', reason || '相手との接続が切れました', false, 'vs-disconnected');
+      }
+    },
+  });
+
+  function handleMultiplayerMessage(data) {
+    switch (data.type) {
+      case 'start':
+        if (mode !== 'vs') enterVsMode();
+        startVsCountdown();
+        break;
+
+      case 'state':
+        if (typeof data.grid === 'string' && data.grid.length === COLS * ROWS) {
+          oppGridStr = data.grid;
+          drawOpponentBoard();
+        }
+        break;
+
+      case 'attack': {
+        const count = Number(data.lines) || 0;
+        if (count > 0 && state === 'playing') {
+          pendingGarbage = Math.min(20, pendingGarbage + count);
+          updateGarbageMeter();
+          sfx.garbage();
+          vibrate(20);
+        }
+        break;
+      }
+
+      case 'ko':
+        if (mode === 'vs' && (state === 'playing' || state === 'countdown')) {
+          clearCountdownTimers();
+          bgm?.stop();
+          state = 'gameover';
+          myWins++;
+          updateOppRecord();
+          sfx.win();
+          vibrate([25, 40, 25, 40, 60]);
+          showVsResult(true);
+        }
+        break;
+
+      case 'rematch':
+        remoteRematch = true;
+        if (localRematch) {
+          if (mp.isHost) {
+            mp.send({ type: 'start' });
+            startVsCountdown();
+          }
+        } else {
+          overlaySubtitle.textContent = '相手が再戦を希望しています！';
+        }
+        break;
+    }
+  }
 
   // --- Helpers ---
   function createEmptyBoard() {
@@ -256,7 +437,6 @@
   }
 
   function getDropInterval(lv) {
-    // Classic-feeling speed curve (ms per row)
     return Math.max(70, Math.round(1000 * Math.pow(0.84, lv - 1)));
   }
 
@@ -320,6 +500,72 @@
     }
   }
 
+  // --- Garbage Mechanics ---
+  function updateGarbageMeter() {
+    const pct = Math.min(100, (pendingGarbage / 12) * 100);
+    garbageFill.style.height = `${pct}%`;
+  }
+
+  function applyPendingGarbage() {
+    if (pendingGarbage <= 0) return;
+    const count = Math.min(pendingGarbage, 12);
+    pendingGarbage -= count;
+    updateGarbageMeter();
+
+    const holeCol = Math.floor(Math.random() * COLS);
+    board.splice(0, count);
+    for (let i = 0; i < count; i++) {
+      const row = Array(COLS).fill('G');
+      row[holeCol] = null;
+      board.push(row);
+    }
+
+    sfx.garbage();
+    vibrate(25);
+    boardCanvas.classList.remove('shake');
+    void boardCanvas.offsetWidth;
+    boardCanvas.classList.add('shake');
+    setTimeout(() => boardCanvas.classList.remove('shake'), 90);
+  }
+
+  function encodeBoardSnapshot() {
+    // Copy visible 20 rows + current piece for live opponent view
+    const temp = [];
+    for (let r = HIDDEN_ROWS; r < TOTAL_ROWS; r++) {
+      temp.push(board[r].slice());
+    }
+    if (current) {
+      for (let r = 0; r < current.matrix.length; r++) {
+        for (let c = 0; c < current.matrix[r].length; c++) {
+          if (!current.matrix[r][c]) continue;
+          const vx = current.x + c;
+          const vy = current.y + r - HIDDEN_ROWS;
+          if (vy >= 0 && vy < ROWS && vx >= 0 && vx < COLS) {
+            temp[vy][vx] = current.type;
+          }
+        }
+      }
+    }
+    let out = '';
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        out += temp[r][c] || '.';
+      }
+    }
+    return out;
+  }
+
+  function sendBoardSnapshot(force = false) {
+    if (mode !== 'vs' || !mp.connected) return;
+    const now = performance.now();
+    if (!force && now - lastSyncTime < 280) return;
+    lastSyncTime = now;
+    mp.send({
+      type: 'state',
+      grid: encodeBoardSnapshot(),
+    });
+  }
+
   // --- Player Actions ---
   function moveHorizontal(dx) {
     if (state !== 'playing' || !current || clearingRows.length > 0) return false;
@@ -357,7 +603,6 @@
     sfx.hardDrop();
     vibrate(14);
 
-    // Subtle board thump
     boardCanvas.classList.remove('shake');
     void boardCanvas.offsetWidth;
     boardCanvas.classList.add('shake');
@@ -431,7 +676,6 @@
       return;
     }
 
-    // Check full lines
     const full = [];
     for (let r = 0; r < TOTAL_ROWS; r++) {
       if (board[r].every((cell) => cell !== null)) {
@@ -443,17 +687,22 @@
       clearingRows = full;
       clearAnimTimer = 180;
       spawnLineParticles(full);
-      sfx.clear(full.length);
+      sfx.clear(full.length, combo + 1);
       vibrate(full.length >= 4 ? [20, 30, 35] : 18);
     } else {
+      sfx.lock();
       combo = -1;
+      if (mode === 'vs' && pendingGarbage > 0) {
+        applyPendingGarbage();
+      }
+      updateBgmTempo();
+      sendBoardSnapshot(true);
       spawnPiece();
     }
   }
 
   function finishLineClear() {
     const count = clearingRows.length;
-    // Remove rows from bottom to top
     const rowSet = new Set(clearingRows);
     const remaining = board.filter((_, idx) => !rowSet.has(idx));
     while (remaining.length < TOTAL_ROWS) {
@@ -462,7 +711,6 @@
     board = remaining;
     clearingRows = [];
 
-    // Scoring
     const basePoints = [0, 100, 300, 500, 800][count] || 800;
     const isDifficult = count === 4;
     const isB2B = isDifficult && backToBack;
@@ -479,19 +727,53 @@
 
     score += gained;
     lines += count;
+    const prevLevel = level;
     level = Math.floor(lines / 10) + 1;
-
-    if (count === 4) {
-      showFloatingText(isB2B ? 'TETRIS! +B2B' : 'TETRIS!');
-    } else if (count === 3) {
-      showFloatingText('TRIPLE!');
-    } else if (count === 2) {
-      showFloatingText('DOUBLE!');
-    } else if (combo > 0) {
-      showFloatingText(`${combo + 1} COMBO!`);
+    if (level > prevLevel) {
+      setTimeout(() => sfx.levelUp(), 180);
     }
 
+    // VS Attack & Offset calculation
+    let label = '';
+    if (mode === 'vs') {
+      const baseAttack = [0, 0, 1, 2, 4][count] || 4;
+      const b2bBonus = isB2B ? 1 : 0;
+      const comboBonus = combo >= 5 ? 3 : combo >= 3 ? 2 : combo >= 1 ? 1 : 0;
+      const totalAttack = baseAttack + b2bBonus + comboBonus;
+
+      if (totalAttack > 0) {
+        const offset = Math.min(pendingGarbage, totalAttack);
+        pendingGarbage -= offset;
+        updateGarbageMeter();
+
+        const sendCount = totalAttack - offset;
+        if (sendCount > 0) {
+          mp.send({ type: 'attack', lines: sendCount });
+          sfx.attack();
+          label = count === 4 ? `TETRIS! +${sendCount}` : `ATTACK +${sendCount}!`;
+        } else if (offset > 0) {
+          sfx.offset();
+          label = `OFFSET -${offset}!`;
+        }
+      }
+    }
+
+    if (!label) {
+      if (count === 4) {
+        label = isB2B ? 'TETRIS! +B2B' : 'TETRIS!';
+      } else if (count === 3) {
+        label = 'TRIPLE!';
+      } else if (count === 2) {
+        label = 'DOUBLE!';
+      } else if (combo > 0) {
+        label = `${combo + 1} COMBO!`;
+      }
+    }
+    if (label) showFloatingText(label);
+
     updateHUD();
+    updateBgmTempo();
+    sendBoardSnapshot(true);
     spawnPiece();
   }
 
@@ -532,19 +814,23 @@
     scoreEl.textContent = score.toLocaleString();
     levelEl.textContent = String(level);
     linesEl.textContent = String(lines);
-    if (score > bestScore) {
+    if (mode === 'solo' && score > bestScore) {
       bestScore = score;
       localStorage.setItem(BEST_SCORE_KEY, String(bestScore));
     }
     bestEl.textContent = bestScore.toLocaleString();
   }
 
-  // --- Lifecycle ---
-  function startNewGame() {
-    ensureAudio();
+  function updateOppRecord() {
+    oppRecordEl.textContent = `${myWins} - ${oppWins}`;
+  }
+
+  // --- Mode & Lifecycle ---
+  function resetPlayState() {
     board = createEmptyBoard();
     bag = [];
     queue = [];
+    current = null;
     holdType = null;
     holdUsed = false;
     holdBox.classList.remove('locked');
@@ -553,44 +839,208 @@
     level = 1;
     combo = -1;
     backToBack = false;
+    pendingGarbage = 0;
+    updateGarbageMeter();
     clearingRows = [];
     particles = [];
-    state = 'playing';
-
+    oppGridStr = '.'.repeat(COLS * ROWS);
+    drawOpponentBoard();
     updateHUD();
+    drawSideCanvases();
+  }
+
+  function startSoloGame() {
+    ensureAudio();
+    mode = 'solo';
+    bestBox.classList.remove('hidden');
+    oppBox.classList.add('hidden');
+    garbageMeter.classList.add('hidden');
+    btnVsTop.classList.remove('active');
+    btnPause.textContent = '⏸';
+    resizeBoard();
+
+    resetPlayState();
+    state = 'playing';
     hideOverlay();
     spawnPiece();
-    drawSideCanvases();
+    updateBgmTempo();
+    bgm?.start();
     lastTime = performance.now();
   }
 
+  function enterVsMode() {
+    mode = 'vs';
+    myWins = 0;
+    oppWins = 0;
+    updateOppRecord();
+    bestBox.classList.add('hidden');
+    oppBox.classList.remove('hidden');
+    garbageMeter.classList.remove('hidden');
+    btnVsTop.classList.add('active');
+    btnPause.textContent = '🚪';
+    resizeBoard();
+    resetPlayState();
+  }
+
+  function leaveVsMode() {
+    clearCountdownTimers();
+    bgm?.stop();
+    mp.disconnect(true);
+    mode = 'solo';
+    state = 'idle';
+    bestBox.classList.remove('hidden');
+    oppBox.classList.add('hidden');
+    garbageMeter.classList.add('hidden');
+    btnVsTop.classList.remove('active');
+    btnPause.textContent = '⏸';
+    resizeBoard();
+    resetPlayState();
+
+    // Clean ?room= param from URL
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('room')) {
+      url.searchParams.delete('room');
+      window.history.replaceState({}, '', url.toString());
+    }
+
+    showOverlay('NEON TETRIS', 'タップ＆スワイプ、または下のボタンで操作', false, 'idle');
+  }
+
+  function clearCountdownTimers() {
+    countdownTimers.forEach((id) => clearTimeout(id));
+    countdownTimers = [];
+    countdownTextEl.classList.add('hidden');
+  }
+
+  function startVsCountdown() {
+    ensureAudio();
+    clearCountdownTimers();
+    localRematch = false;
+    remoteRematch = false;
+    resetPlayState();
+    hideOverlay();
+    state = 'countdown';
+
+    const steps = ['3', '2', '1', 'GO!'];
+    steps.forEach((text, i) => {
+      const id = setTimeout(() => {
+        countdownTextEl.textContent = text;
+        countdownTextEl.classList.remove('hidden');
+        sfx.beep(i === 3);
+        if (i === 3) {
+          state = 'playing';
+          spawnPiece();
+          updateBgmTempo();
+          bgm?.start();
+          sendBoardSnapshot(true);
+          lastTime = performance.now();
+          const hideId = setTimeout(() => {
+            countdownTextEl.classList.add('hidden');
+          }, 550);
+          countdownTimers.push(hideId);
+        }
+      }, i * 850);
+      countdownTimers.push(id);
+    });
+  }
+
   function togglePause() {
+    if (mode === 'vs') {
+      if (state === 'playing' || state === 'countdown') {
+        if (confirm('通信対戦を終了してソロモードに戻りますか？')) {
+          leaveVsMode();
+        }
+      } else {
+        leaveVsMode();
+      }
+      return;
+    }
+
     if (state === 'playing') {
       state = 'paused';
-      showOverlay('PAUSED', 'タップしてゲームを再開', false, true);
+      bgm?.stop();
+      showOverlay('PAUSED', 'タップしてゲームを再開', false, 'paused');
     } else if (state === 'paused') {
       state = 'playing';
       hideOverlay();
+      bgm?.start();
       lastTime = performance.now();
     }
   }
 
   function triggerGameOver() {
     state = 'gameover';
+    bgm?.stop();
     sfx.gameOver();
     vibrate([40, 40, 80]);
     updateHUD();
-    finalScoreEl.textContent = score.toLocaleString();
-    finalBestEl.textContent = bestScore.toLocaleString();
-    showOverlay('GAME OVER', 'もう一度チャレンジしよう！', true, false);
+
+    if (mode === 'vs') {
+      oppWins++;
+      updateOppRecord();
+      mp.send({ type: 'ko' });
+      showVsResult(false);
+    } else {
+      finalRow1Label.textContent = 'SCORE';
+      finalRow2Label.textContent = 'BEST';
+      finalScoreEl.textContent = score.toLocaleString();
+      finalBestEl.textContent = bestScore.toLocaleString();
+      showOverlay('GAME OVER', 'もう一度チャレンジしよう！', true, 'gameover');
+    }
   }
 
-  function showOverlay(title, subtitle, showScores, isPause) {
+  function showVsResult(didWin) {
+    localRematch = false;
+    remoteRematch = false;
+    btnRematch.textContent = 'もう一戦（リマッチ）';
+    btnRematch.disabled = false;
+
+    finalRow1Label.textContent = '対戦成績';
+    finalRow2Label.textContent = 'SCORE';
+    finalScoreEl.textContent = `${myWins} 勝 - ${oppWins} 敗`;
+    finalBestEl.textContent = score.toLocaleString();
+
+    showOverlay(
+      didWin ? 'YOU WIN!' : 'YOU LOSE',
+      didWin ? '見事勝利！もう一戦しますか？' : '惜しい！リベンジしよう！',
+      true,
+      'vs-result'
+    );
+  }
+
+  function showOverlay(title, subtitle, showScores, kind) {
     overlayTitle.textContent = title;
     overlaySubtitle.textContent = subtitle;
     overlayScoreBox.classList.toggle('hidden', !showScores);
-    btnStart.textContent = isPause ? 'RESUME' : (state === 'gameover' ? 'PLAY AGAIN' : 'START');
-    btnRestart.classList.toggle('hidden', !isPause);
+
+    // Reset all action buttons
+    btnStart.classList.add('hidden');
+    btnVsOpen.classList.add('hidden');
+    btnRematch.classList.add('hidden');
+    btnRestart.classList.add('hidden');
+    btnLeaveVs.classList.add('hidden');
+
+    if (kind === 'idle') {
+      btnStart.textContent = 'SOLO START';
+      btnStart.classList.remove('hidden');
+      btnVsOpen.classList.remove('hidden');
+    } else if (kind === 'paused') {
+      btnStart.textContent = 'RESUME';
+      btnStart.classList.remove('hidden');
+      btnRestart.classList.remove('hidden');
+    } else if (kind === 'gameover') {
+      btnStart.textContent = 'PLAY AGAIN';
+      btnStart.classList.remove('hidden');
+      btnVsOpen.classList.remove('hidden');
+    } else if (kind === 'vs-result') {
+      btnRematch.classList.remove('hidden');
+      btnLeaveVs.classList.remove('hidden');
+    } else if (kind === 'vs-disconnected') {
+      btnLeaveVs.classList.remove('hidden');
+    } else if (kind === 'wait') {
+      btnLeaveVs.classList.remove('hidden');
+    }
+
     overlay.classList.remove('hidden');
   }
 
@@ -598,10 +1048,40 @@
     overlay.classList.add('hidden');
   }
 
+  // --- VS Lobby Modal ---
+  function setVsStatus(msg, isError) {
+    vsStatusEl.textContent = msg || '';
+    vsStatusEl.classList.toggle('error', Boolean(isError));
+  }
+
+  function showVsMenuView() {
+    vsViewMenu.classList.remove('hidden');
+    vsViewWait.classList.add('hidden');
+  }
+
+  function openVsModal() {
+    if (mode === 'vs' && mp.connected) {
+      if (confirm('現在の対戦を終了してロビーを開きますか？')) {
+        leaveVsMode();
+      } else {
+        return;
+      }
+    }
+    if (state === 'playing') togglePause();
+    showVsMenuView();
+    setVsStatus('', false);
+    vsModal.classList.remove('hidden');
+  }
+
+  function closeVsModal() {
+    vsModal.classList.add('hidden');
+  }
+
   // --- Responsive Canvas Sizing ---
   function resizeBoard() {
     const rect = boardWrapper.getBoundingClientRect();
-    const maxW = Math.floor(rect.width);
+    const meterReserve = mode === 'vs' ? 12 : 0;
+    const maxW = Math.floor(rect.width - meterReserve);
     const maxH = Math.floor(rect.height);
     if (maxW <= 0 || maxH <= 0) return;
 
@@ -616,10 +1096,11 @@
     boardCanvas.height = Math.round(cssH * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Side canvases crispness
     setupMiniCanvas(holdCanvas, holdCtx, 72, 72);
     setupMiniCanvas(nextCanvas, nextCtx, 72, 196);
+    setupMiniCanvas(oppCanvas, oppCtx, 60, 120);
     drawSideCanvases();
+    drawOpponentBoard();
   }
 
   function setupMiniCanvas(canvas, context, w, h) {
@@ -638,12 +1119,10 @@
     const bs = size - pad * 2;
     const radius = Math.max(2, size * 0.16);
 
-    // Base rounded rect
     roundRect(context, bx, by, bs, bs, radius);
     context.fillStyle = color;
     context.fill();
 
-    // Top-left gloss highlight
     const grad = context.createLinearGradient(bx, by, bx, by + bs);
     grad.addColorStop(0, 'rgba(255, 255, 255, 0.42)');
     grad.addColorStop(0.35, 'rgba(255, 255, 255, 0.08)');
@@ -652,7 +1131,6 @@
     context.fillStyle = grad;
     context.fill();
 
-    // Crisp inner border
     context.strokeStyle = 'rgba(255, 255, 255, 0.25)';
     context.lineWidth = 1;
     context.stroke();
@@ -692,7 +1170,6 @@
   function drawMiniPiece(context, type, centerX, centerY, blockSize) {
     if (!type) return;
     const m = SHAPES[type];
-    // Compute tight bounding box
     let minR = m.length, maxR = -1, minC = m[0].length, maxC = -1;
     for (let r = 0; r < m.length; r++) {
       for (let c = 0; c < m[r].length; c++) {
@@ -725,17 +1202,28 @@
   }
 
   function drawSideCanvases() {
-    // Hold
     holdCtx.clearRect(0, 0, 72, 72);
     if (holdType) {
       drawMiniPiece(holdCtx, holdType, 36, 36, 14);
     }
 
-    // Next (3 pieces)
     nextCtx.clearRect(0, 0, 72, 196);
     const previewCount = Math.min(3, queue.length);
     for (let i = 0; i < previewCount; i++) {
       drawMiniPiece(nextCtx, queue[i], 36, 34 + i * 62, 13.5);
+    }
+  }
+
+  function drawOpponentBoard() {
+    oppCtx.clearRect(0, 0, 60, 120);
+    const cell = 6;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const ch = oppGridStr[r * COLS + c];
+        if (!ch || ch === '.') continue;
+        oppCtx.fillStyle = COLORS[ch] || '#94a3b8';
+        oppCtx.fillRect(c * cell + 0.5, r * cell + 0.5, cell - 1, cell - 1);
+      }
     }
   }
 
@@ -744,7 +1232,6 @@
     const h = ROWS * cellSize;
     ctx.clearRect(0, 0, w, h);
 
-    // Subtle grid lines
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
     ctx.lineWidth = 1;
     for (let c = 1; c < COLS; c++) {
@@ -760,7 +1247,6 @@
       ctx.stroke();
     }
 
-    // Locked blocks
     const clearingSet = new Set(clearingRows);
     for (let r = HIDDEN_ROWS; r < TOTAL_ROWS; r++) {
       const vr = r - HIDDEN_ROWS;
@@ -779,7 +1265,6 @@
       }
     }
 
-    // Ghost & Current piece
     if (current && clearingRows.length === 0) {
       const ghostY = getGhostY();
       const color = COLORS[current.type];
@@ -807,7 +1292,6 @@
       }
     }
 
-    // Particles
     for (const p of particles) {
       ctx.save();
       ctx.globalAlpha = Math.max(0, p.life);
@@ -847,10 +1331,11 @@
         } else {
           lockTimer = 0;
         }
+
+        sendBoardSnapshot(false);
       }
     }
 
-    // Update particles
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
       p.x += p.vx;
@@ -864,7 +1349,7 @@
     requestAnimationFrame(loop);
   }
 
-  // --- Touch & Pointer Controls for On-Screen Buttons (with DAS/ARR Repeat) ---
+  // --- Touch & Pointer Controls ---
   const repeatTimers = new Map();
 
   function triggerAction(action) {
@@ -923,7 +1408,6 @@
     btn.addEventListener('lostpointercapture', endHandler);
   });
 
-  // Tap Hold Box directly
   holdBox.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     triggerAction('hold');
@@ -988,13 +1472,11 @@
     const totalDy = e.clientY - touchStartY;
     const elapsed = performance.now() - touchStartTime;
 
-    // Quick downward flick -> Hard Drop
     if (totalDy > 65 && totalDy > Math.abs(totalDx) * 1.6 && elapsed < 240) {
       hardDrop();
       return;
     }
 
-    // Short tap -> Rotate CW
     if (!gestureMoved && Math.hypot(totalDx, totalDy) < 14 && elapsed < 260) {
       rotate(1);
     }
@@ -1004,17 +1486,19 @@
     activePointerId = null;
   });
 
-  // --- Keyboard Controls (Desktop Support) ---
+  // --- Keyboard Controls ---
   window.addEventListener('keydown', (e) => {
+    if (!vsModal.classList.contains('hidden')) return;
+
     if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
       if (state === 'playing' || state === 'paused') togglePause();
       return;
     }
     if (state !== 'playing') {
-      if (e.key === 'Enter' || e.key === ' ') {
+      if ((e.key === 'Enter' || e.key === ' ') && mode === 'solo') {
         e.preventDefault();
         if (state === 'paused') togglePause();
-        else startNewGame();
+        else startSoloGame();
       }
       return;
     }
@@ -1067,17 +1551,27 @@
     if (state === 'paused') {
       togglePause();
     } else {
-      startNewGame();
+      startSoloGame();
     }
   });
 
   btnRestart.addEventListener('click', () => {
-    startNewGame();
+    startSoloGame();
   });
 
   btnPause.addEventListener('click', () => {
-    if (state === 'playing' || state === 'paused') {
+    if (mode === 'vs' || state === 'playing' || state === 'paused') {
       togglePause();
+    }
+  });
+
+  btnBgm.addEventListener('click', () => {
+    bgmEnabled = !bgmEnabled;
+    btnBgm.style.opacity = bgmEnabled ? '1' : '0.45';
+    bgm?.setEnabled(bgmEnabled);
+    if (bgmEnabled && state === 'playing') {
+      ensureAudio(true);
+      bgm?.start();
     }
   });
 
@@ -1087,9 +1581,75 @@
     if (soundEnabled) ensureAudio();
   });
 
-  // Pause automatically when switching tabs/apps on phone
+  btnVsOpen.addEventListener('click', openVsModal);
+  btnVsTop.addEventListener('click', openVsModal);
+
+  btnVsClose.addEventListener('click', () => {
+    if (!mp.connected) mp.disconnect(true);
+    closeVsModal();
+  });
+
+  btnCreateRoom.addEventListener('click', () => {
+    ensureAudio();
+    mp.createRoom();
+  });
+
+  btnJoinRoom.addEventListener('click', () => {
+    ensureAudio();
+    mp.joinRoom(inputRoomCode.value);
+  });
+
+  inputRoomCode.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      ensureAudio();
+      mp.joinRoom(inputRoomCode.value);
+    }
+  });
+
+  btnCancelRoom.addEventListener('click', () => {
+    mp.disconnect(true);
+    showVsMenuView();
+    setVsStatus('', false);
+  });
+
+  btnCopyLink.addEventListener('click', async () => {
+    if (!currentInviteUrl) return;
+    try {
+      await navigator.clipboard.writeText(currentInviteUrl);
+      setVsStatus('招待URLをコピーしました！', false);
+    } catch (_) {
+      setVsStatus('URLコピーに失敗しました。コードを手動で伝えてください。', true);
+    }
+  });
+
+  btnShareLink.addEventListener('click', async () => {
+    if (!navigator.share || !currentInviteUrl) return;
+    try {
+      await navigator.share({
+        title: 'NEON TETRIS 通信対戦',
+        text: `NEON TETRISで対戦しよう！ルームコード: ${mp.roomCode}`,
+        url: currentInviteUrl,
+      });
+    } catch (_) {}
+  });
+
+  btnRematch.addEventListener('click', () => {
+    if (localRematch) return;
+    localRematch = true;
+    btnRematch.textContent = '相手の準備待ち...';
+    btnRematch.disabled = true;
+    mp.send({ type: 'rematch' });
+    if (remoteRematch && mp.isHost) {
+      mp.send({ type: 'start' });
+      startVsCountdown();
+    }
+  });
+
+  btnLeaveVs.addEventListener('click', leaveVsMode);
+
+  // Only auto-pause in Solo mode
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && state === 'playing') {
+    if (document.hidden && mode === 'solo' && state === 'playing') {
       togglePause();
     }
   });
@@ -1101,6 +1661,14 @@
   updateHUD();
   resizeBoard();
   requestAnimationFrame(loop);
+
+  // Auto-join if opened via ?room=XXXX invite URL
+  const initialRoom = new URLSearchParams(window.location.search).get('room');
+  if (initialRoom) {
+    inputRoomCode.value = initialRoom.toUpperCase();
+    openVsModal();
+    setTimeout(() => mp.joinRoom(initialRoom), 350);
+  }
 
   // --- PWA Service Worker Registration ---
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
